@@ -834,7 +834,6 @@ class Ui_MainWindow(object):
         self.option_menu.addAction(self.actionQuit)
         self.mapHelp_menu.addAction(self.actionAmap)
         self.mapHelp_menu.addAction(self.actionBaidumap)
-        self.help_menu.addAction(self.actionAdvanceSearch)
         self.help_menu.addAction(self.mapHelp_menu.menuAction())
         self.menubar.addAction(self.option_menu.menuAction())
         self.menubar.addAction(self.help_menu.menuAction())

@@ -21,7 +21,6 @@ from main_app.ui.main_window import Ui_MainWindow
 from main_app.ui.amap_setting import AmapConfigDialog
 from main_app.ui.baidumap_setting import BaidumapConfigDialog
 from components.browser.window import Browser_MainWindow
-from components.table_editor.widget import EasyTableWidget, MyModel
 
 ####################################################################
 class Map_API_Config:
@@ -80,8 +79,7 @@ class Map_API_Config:
 
 class MainWindow(QMainWindow, Ui_MainWindow):
     __msg = ""
-    __res_model = MyModel()
-    __advence_table_editer = None
+    __res_model = QStandardItemModel()
     __browser_window = None
     def __init__(self):
         super().__init__()
@@ -127,7 +125,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.actionAmap.triggered.connect(self.open_amap_doc)
         self.actionBaidumap.triggered.connect(self.open_baidumap_doc)
         self.actionExportFile.triggered.connect(self.export_file)
-        self.actionAdvanceSearch.triggered.connect(self.open_advance_search)
         # 初始化geocodeSearch线程
         self.geocodeSearch_thread = geocodeSearch_QThread(self, self.map_engine)
         self.geocodeSearch_thread.signal.connect(self.update_text_browser)  # type: ignore
@@ -252,7 +249,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if isinstance(input_dt, dict):
             return pd.DataFrame(input_dt)
 
-        if not (isinstance(input_dt, QStandardItemModel) or isinstance(input_dt, MyModel)):
+        if not (isinstance(input_dt, QStandardItemModel)):
             return None
 
         # 本地化方法和变量以提升循环性能
@@ -331,10 +328,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     def adjust_ui(self):
         self.apply_responsive_metrics(self)
     def __cleanup_child_windows(self):
-        if self.__advence_table_editer is not None:
-            self.__advence_table_editer.close()
-            self.__advence_table_editer.deleteLater()
-            self.__advence_table_editer = None
         if self.__browser_window is not None:
             self.__browser_window.close()
             self.__browser_window.deleteLater()
@@ -378,25 +371,6 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     print(f"Info:export_file -> 已导出为 TXT 文件: {file_path}")
             else:
                 print("Warning:export_file -> 无数据可导出")
-    def open_advance_search(self):
-        """
-        打开高级编辑窗口
-        """
-        # 如果高级编辑窗口已存在，则将其激活并置顶
-        if self.__advence_table_editer is not None and self.__advence_table_editer.isVisible():
-            self.__advence_table_editer.activateWindow()
-            self.__advence_table_editer.raise_()
-            return
-        
-        # 创建并显示高级编辑窗口
-        try:
-            self.__advence_table_editer = EasyTableWidget()
-            self.__advence_table_editer.setWindowTitle("高级编辑")
-            self.__advence_table_editer.init_data_from_outside(self.__res_model)
-            self.__advence_table_editer.show()
-            print("Info:open_advance_search -> 高级编辑窗口已打开")
-        except Exception as e:
-            print(f"Warning:open_advance_search -> 打开高级编辑窗口失败：{str(e)}")
 
 def run():
     QCoreApplication.setAttribute(

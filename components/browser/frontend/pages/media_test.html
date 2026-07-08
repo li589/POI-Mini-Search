@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>欢迎使用 - 视频流媒体播放器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 40px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 36px;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            font-size: 18px;
+            opacity: 0.9;
+        }
+        
+        .content {
+            padding: 40px;
+        }
+        
+        .features {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 30px;
+            margin-bottom: 40px;
+        }
+        
+        .feature {
+            background: #f8f9fa;
+            padding: 30px;
+            border-radius: 15px;
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+        
+        .feature:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+        }
+        
+        .feature h3 {
+            color: #667eea;
+            margin-bottom: 15px;
+            font-size: 20px;
+        }
+        
+        .feature p {
+            color: #666;
+            line-height: 1.6;
+        }
+        
+        .demo-section {
+            margin-top: 40px;
+        }
+        
+        .demo-section h2 {
+            color: #333;
+            margin-bottom: 20px;
+            font-size: 24px;
+        }
+        
+        .video-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 20px;
+        }
+        
+        .video-card {
+            background: #f8f9fa;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+        
+        .video-card video {
+            width: 100%;
+            height: 250px;
+            background: #000;
+            object-fit: cover;
+        }
+        
+        .video-info {
+            padding: 20px;
+        }
+        
+        .video-info h4 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+        
+        .video-info p {
+            color: #666;
+            font-size: 14px;
+        }
+        
+        .button {
+            display: inline-block;
+            padding: 12px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            text-decoration: none;
+            border-radius: 25px;
+            transition: transform 0.3s, box-shadow 0.3s;
+            border: none;
+            cursor: pointer;
+            font-size: 16px;
+            margin-top: 10px;
+        }
+        
+        .button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        
+        .button:active {
+            transform: translateY(0);
+        }
+        
+        .status-bar {
+            background: #f8f9fa;
+            padding: 20px;
+            margin-top: 30px;
+            border-radius: 10px;
+        }
+        
+        .status-bar h3 {
+            color: #333;
+            margin-bottom: 15px;
+        }
+        
+        .status-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 0;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .status-item:last-child {
+            border-bottom: none;
+        }
+        
+        .status-label {
+            color: #666;
+        }
+        
+        .status-value {
+            color: #333;
+            font-weight: bold;
+        }
+        
+        .status-value.ok {
+            color: #28a745;
+        }
+        
+        .status-value.error {
+            color: #dc3545;
+        }
+        
+        .instructions {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 20px;
+            margin-top: 30px;
+            border-radius: 5px;
+        }
+        
+        .instructions h3 {
+            color: #856404;
+            margin-bottom: 15px;
+        }
+        
+        .instructions ol {
+            margin-left: 20px;
+            color: #856404;
+            line-height: 2;
+        }
+        
+        .instructions li {
+            margin-bottom: 10px;
+        }
+
+        .player-status {
+            position: absolute;
+            left: 10px;
+            bottom: 10px;
+            padding: 8px 12px;
+            background: rgba(0, 0, 0, 0.65);
+            color: #fff;
+            border-radius: 6px;
+            font-size: 13px;
+            z-index: 10000;
+            max-width: 70%;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎬 视频流媒体播放器</h1>
+            <p>支持多种视频格式和流媒体协议</p>
+        </div>
+        
+        <div class="content">
+            <div class="features">
+                <div class="feature">
+                    <h3>📺 多格式支持</h3>
+                    <p>支持 MP4、WebM、OGG、AVI、MOV、WMV、FLV 等多种视频格式</p>
+                </div>
+                
+                <div class="feature">
+                    <h3>🌐 流媒体协议</h3>
+                    <p>支持 HLS (m3u8)、DASH (mpd)、RTMP、RTSP 等流媒体协议</p>
+                </div>
+                
+                <div class="feature">
+                    <h3>⚡ 实时转码</h3>
+                    <p>使用 FFmpeg 实时转码，确保浏览器兼容性</p>
+                </div>
+                
+                <div class="feature">
+                    <h3>🎮 自定义控件</h3>
+                    <p>提供丰富的播放器控件和 API 接口</p>
+                </div>
+            </div>
+            
+            <div class="demo-section">
+                <h2>🎥 视频演示</h2>
+                <div class="video-grid">
+                    <div class="video-card">
+                        <video controls>
+                            <source src="http://vjs.zencdn.net/v/oceans.mp4" type="video/mp4">
+                            您的浏览器不支持视频标签
+                        </video>
+                        <div class="video-info">
+                            <h4>标准 MP4 视频</h4>
+                            <p>使用 H.264 编码的 MP4 格式视频</p>
+                            <button class="button" onclick="playDemoVideo('https://vjs.zencdn.net/v/oceans.mp4', 'mp4')">播放此视频</button>
+                        </div>
+                    </div>
+                    
+                    <div class="video-card">
+                        <video controls>
+                            <source src="http://vjs.zencdn.net/v/oceans.webm" type="video/webm">
+                            您的浏览器不支持视频标签
+                        </video>
+                        <div class="video-info">
+                            <h4>WebM 格式视频</h4>
+                            <p>使用 VP8/VP9 编码的 WebM 格式</p>
+                            <button class="button" onclick="playDemoVideo('http://vjs.zencdn.net/v/oceans.webm', 'webm')">播放此视频</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="demo-section">
+                <h2>📡 流媒体演示</h2>
+                <div class="video-grid">
+                    <div class="video-card">
+                        <video controls>
+                            <source src="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" type="application/x-mpegURL">
+                            您的浏览器不支持视频标签
+                        </video>
+                        <div class="video-info">
+                            <h4>HLS 流媒体</h4>
+                            <p>HTTP Live Streaming 示例</p>
+                            <button class="button" onclick="playDemoVideo('https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', 'hls')">播放 HLS 流</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="status-bar">
+                <h3>📊 系统状态</h3>
+                <div class="status-item">
+                    <span class="status-label">媒体服务器</span>
+                    <span class="status-value" id="server-status">检查中...</span>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">FFmpeg</span>
+                    <span class="status-value" id="ffmpeg-status">就绪</span>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">支持的协议</span>
+                    <span class="status-value">stream://, rtmp://, rtsp://, hls://, dash://</span>
+                </div>
+            </div>
+            
+            <div class="instructions">
+                <h3>💡 使用指南</h3>
+                <ol>
+                    <li>点击"播放此视频"按钮可以在新标签页中播放视频</li>
+                    <li>支持直接输入视频 URL 进行播放</li>
+                    <li>对于 HLS 和 DASH 流，会自动使用相应的播放器</li>
+                    <li>可以通过右键菜单保存视频文件</li>
+                    <li>支持全屏播放、截图等功能</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        let demoCacheController = null;
+
+        // 检查媒体服务器状态
+        async function checkServerStatus() {
+            const statusElement = document.getElementById('server-status');
+            
+            try {
+                const response = await fetch('http://localhost:8000/health');
+                const data = await response.json();
+                
+                if (data.status === 'ok') {
+                    statusElement.textContent = `运行中 (${data.active_streams} 个活动流)`;
+                    statusElement.className = 'status-value ok';
+                } else {
+                    statusElement.textContent = '异常';
+                    statusElement.className = 'status-value error';
+                }
+            } catch (error) {
+                statusElement.textContent = '未运行';
+                statusElement.className = 'status-value error';
+            }
+        }
+        
+        // 播放演示视频
+        async function playDemoVideo(url, format) {
+            console.log('Playing video:', url, 'Format:', format);
+            
+            // 创建或获取视频容器
+            let videoContainer = document.getElementById('demo-video-container');
+            if (!videoContainer) {
+                videoContainer = document.createElement('div');
+                videoContainer.id = 'demo-video-container';
+                videoContainer.style.cssText = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 80%; height: 80%; background: black; z-index: 9999; display: flex; justify-content: center; align-items: center;';
+                
+                // 添加关闭按钮
+                const closeBtn = document.createElement('button');
+                closeBtn.textContent = '关闭';
+                closeBtn.style.cssText = 'position: absolute; top: 10px; right: 10px; padding: 10px 20px; background: red; color: white; border: none; cursor: pointer; z-index: 10000;';
+                closeBtn.onclick = () => {
+                    if (demoCacheController) {
+                        demoCacheController.abort();
+                        demoCacheController = null;
+                    }
+                    const currentVideo = document.getElementById('demo-video-player');
+                    if (currentVideo) {
+                        currentVideo.pause();
+                        currentVideo.removeAttribute('src');
+                        currentVideo.load();
+                    }
+                    videoContainer.remove();
+                };
+                videoContainer.appendChild(closeBtn);
+                
+                // 添加视频元素
+                const video = document.createElement('video');
+                video.id = 'demo-video-player';
+                video.controls = true;
+                video.style.cssText = 'max-width: 100%; max-height: 100%;';
+                video.preload = 'auto';
+                videoContainer.appendChild(video);
+
+                const status = document.createElement('div');
+                status.id = 'demo-video-status';
+                status.className = 'player-status';
+                videoContainer.appendChild(status);
+                
+                document.body.appendChild(videoContainer);
+            }
+            
+            // 设置视频源并播放
+            const videoElement = document.getElementById('demo-video-player');
+            const statusElement = document.getElementById('demo-video-status');
+            const requestId = String(Date.now());
+
+            if (demoCacheController) {
+                demoCacheController.abort();
+            }
+            demoCacheController = new AbortController();
+            videoElement.dataset.requestId = requestId;
+            videoElement.pause();
+            videoElement.removeAttribute('src');
+            videoElement.load();
+            statusElement.textContent = '正在缓存到临时文件，请稍候...';
+
+            let playbackUrl = '';
+            try {
+                const response = await fetch('http://localhost:8000/api/cache-media', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ url, format }),
+                    signal: demoCacheController.signal
+                });
+
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(result.error || '缓存失败');
+                }
+                if (videoElement.dataset.requestId !== requestId) {
+                    return;
+                }
+                playbackUrl = result.cache_url;
+                videoElement.src = playbackUrl;
+                statusElement.textContent = result.reused
+                    ? '已命中缓存，正在加载本地临时文件...'
+                    : '缓存完成，正在加载本地临时文件...';
+            } catch (error) {
+                if (error.name === 'AbortError') {
+                    return;
+                }
+                console.error('Failed to cache demo stream:', url, error);
+                statusElement.textContent = `缓存失败: ${error.message || error}`;
+                return;
+            }
+
+            const attemptPlay = () => {
+                if (videoElement.dataset.requestId !== requestId) {
+                    return;
+                }
+                videoElement.play().catch((error) => {
+                    console.error('Failed to play demo stream:', playbackUrl, error);
+                    statusElement.textContent = `播放失败: ${error}`;
+                });
+            };
+
+            videoElement.onloadedmetadata = () => {
+                if (videoElement.dataset.requestId !== requestId) {
+                    return;
+                }
+                const duration = videoElement.duration;
+                if (Number.isFinite(duration) && duration > 0) {
+                    statusElement.textContent = `缓存文件已就绪，时长 ${duration.toFixed(1)} 秒，可拖动进度条。`;
+                } else {
+                    statusElement.textContent = '缓存文件已加载，正在尝试播放...';
+                }
+                attemptPlay();
+            };
+
+            videoElement.onerror = () => {
+                if (videoElement.dataset.requestId !== requestId) {
+                    return;
+                }
+                statusElement.textContent = '播放失败，请稍后重试或切换其他视频。';
+            };
+
+            videoElement.onended = () => {
+                if (videoElement.dataset.requestId !== requestId) {
+                    return;
+                }
+                statusElement.textContent = '播放结束。';
+            };
+        }
+        
+        // 页面加载时检查服务器状态
+        checkServerStatus();
+        
+        // 每 30 秒检查一次服务器状态
+        setInterval(checkServerStatus, 30000);
+        
+        // 监听键盘快捷键
+        document.addEventListener('keydown', (e) => {
+            // F11 全屏
+            if (e.key === 'F11') {
+                e.preventDefault();
+                document.documentElement.requestFullscreen();
+            }
+        });
+    </script>
+</body>
+</html>
