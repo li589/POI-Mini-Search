@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import traceback
 import uuid
 from html import escape
@@ -27,10 +28,13 @@ from components.browser.media import (
     MediaStreamManager,
     check_media_server,
     start_media_server_if_needed,
+    get_media_server_url,
 )
 
 LOGO_ICON_PATH = icon_path("Browser-logo.png")
-WELCOME_PAGE_PATH = browser_frontend_path("pages", "welcome.html")
+# 默认首页改为媒体测试页面
+WELCOME_PAGE_PATH = browser_frontend_path("pages", "media_test.html")
+MEDIA_TEST_PAGE_PATH = browser_frontend_path("pages", "media_test.html")
 JS_PATCH_PATH = browser_frontend_path("js", "server", "start_server.js")
 DRM_DIR_PATH = browser_runtime_path("widevine_cdm")
 VIDEO_PATCH_BLOCKED_HOSTS = {
@@ -154,10 +158,11 @@ os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = _merge_chromium_flags(
 )
 
 
-def ensure_application():
+def ensure_application(standalone=False):
     """按需创建 QApplication，避免在模块导入时提前初始化 Qt。"""
     app = QApplication.instance()
     if app is not None:
+        app.setQuitOnLastWindowClosed(standalone)
         return app
 
     QCoreApplication.setAttribute(
@@ -169,15 +174,11 @@ def ensure_application():
     if FORCE_SOFTWARE_OPENGL:
         QCoreApplication.setAttribute(qt_Core.Qt.AA_UseSoftwareOpenGL)
     app = QApplication(sys.argv)
-    app.setQuitOnLastWindowClosed(False)
+    app.setQuitOnLastWindowClosed(standalone)
     app.setWindowIcon(QIcon(str(LOGO_ICON_PATH)))
     return app
 
 ############################其它组件############################
-class BrowserWebPage(QWebEnginePage):
-    def __init__(self, profile: QWebEngineProfile, parent=None):
-        super().__init__(profile, parent)
-        
 class BrowserQuitDialog(QDialog): # 确定是否退出浏览器
     def __init__(self, main_window):
         super().__init__()
@@ -370,7 +371,6 @@ class DownloadManager(QWidget): # 下载管理器
         self.empty_state.setVisible(is_empty)
         self.download_list.setVisible(not is_empty)
 
-
 class DownloadManagerDockWidget(QDockWidget): # 下载UI框架
     visibility = pyqtSignal(bool)
     def __init__(self, title:str, parent=None, target_widget=None):
@@ -398,7 +398,6 @@ class DownloadManagerDockWidget(QDockWidget): # 下载UI框架
     def send_visible(self):
         self.visibility.emit(self.isVisible())
         
-
 class DownloadItemWidget(QWidget): # 每条下载项
     def __init__(self, download:QWebEngineDownloadItem, download_dir, parent=None):
         super().__init__(parent)
@@ -724,6 +723,10 @@ class DownloadStartDialog(QDialog): # 确定是否启动下载，并设置下载
         super().reject()
 
 ############################核心模块############################
+class BrowserWebPage(QWebEnginePage):
+    def __init__(self, profile: QWebEngineProfile, parent=None):
+        super().__init__(profile, parent)
+
 class WebView(QWebEngineView): # 单页面核心渲染引擎
     def __init__(self, main_window, parent=None):
         super().__init__(parent)
@@ -788,7 +791,9 @@ class WebView(QWebEngineView): # 单页面核心渲染引擎
             return
 
         # 仅在允许的页面注入媒体补丁，避免对复杂站点进行高风险全局篡改。
-        self.page().runJavaScript(_load_video_patch_script())
+        media_server_url = getattr(self.main_window, "media_server_url", get_media_server_url())
+        prefix = f"window.__qtMediaServer = {json.dumps(media_server_url)};"
+        self.page().runJavaScript(prefix + _load_video_patch_script())
 
     def __fullscreen_requested(self, request):
         """处理HTML5全屏请求"""
@@ -1198,10 +1203,11 @@ class BrowserTabWidget(QTabWidget): # 管理多Tab页面
         
 class Browser_MainWindow(QMainWindow): # 浏览器主窗口
 
-    def __init__(self, origin_url=None):
+    def __init__(self, origin_url=None, standalone=False):
         super().__init__()
         self.setAttribute(qt_Core.Qt.WA_DeleteOnClose, True)
         self._allow_close = False
+        self._standalone = standalone
         self.setWindowTitle("地图帮助浏览器")
         self.setGeometry(180, 80, 1160, 740)
         self.profile = self._create_browser_profile()
@@ -1218,13 +1224,14 @@ class Browser_MainWindow(QMainWindow): # 浏览器主窗口
             )
             print(f"Info: Browser_MainWindow.__init__ -> Installed scheme handler: {protocol}")
         
-        # 创建媒体流管理器
-        self.media_stream_manager = MediaStreamManager()
-        
         # 检查并启动媒体服务器
         if not check_media_server():
             print("Info: Browser_MainWindow.__init__ -> Starting media server...")
-            start_media_server_if_needed(port=8000)
+            start_media_server_if_needed()
+        self.media_server_url = get_media_server_url()
+
+        # 创建媒体流管理器
+        self.media_stream_manager = MediaStreamManager(self.media_server_url)
 
         QWebEngineSettings.globalSettings().setAttribute(
             QWebEngineSettings.PlaybackRequiresUserGesture, False
@@ -1434,6 +1441,21 @@ class Browser_MainWindow(QMainWindow): # 浏览器主窗口
         reload_action.triggered.connect(self.refresh_page)
         self.addAction(reload_action)
 
+        media_test_action = QAction(self)
+        media_test_action.setShortcut("Ctrl+M")
+        media_test_action.triggered.connect(self.open_media_test_page)
+        self.addAction(media_test_action)
+
+    def open_media_test_page(self):
+        """打开媒体测试页面"""
+        if check_media_server(self.media_server_url):
+            media_url = QUrl(f"{self.media_server_url}/app/media_test.html")
+        else:
+            media_url = QUrl.fromLocalFile(str(MEDIA_TEST_PAGE_PATH.resolve()))
+        base_index = self.tabs.currentIndex()
+        insert_index = base_index + 1 if base_index != -1 else None
+        self.add_new_tab(media_url, insert_index=insert_index)
+
     def _create_browser_profile(self) -> QWebEngineProfile:
         profile = QWebEngineProfile("map_help_browser", self)
         cache_path = browser_runtime_path("profile", "cache")
@@ -1469,16 +1491,17 @@ class Browser_MainWindow(QMainWindow): # 浏览器主窗口
     
     # 基本私有方法
     def __get_local_page_url(self, custom_url:str|QUrl = None) -> QUrl:
-        """生成本地欢迎页面的HTML内容"""
-        if custom_url is None:
-            return QUrl.fromLocalFile(str(WELCOME_PAGE_PATH.resolve()))
-        elif isinstance(custom_url, str):
-            return QUrl.fromLocalFile(str(Path(custom_url).resolve()))
-        elif isinstance(custom_url, QUrl):
-            return custom_url
-        else:
+        """生成本地欢迎页面 URL，优先通过媒体服务器 HTTP 访问。"""
+        if custom_url is not None:
+            if isinstance(custom_url, str):
+                return QUrl.fromLocalFile(str(Path(custom_url).resolve()))
+            if isinstance(custom_url, QUrl):
+                return custom_url
             return QUrl()
-        # return QUrl("data:text/html," + quote(self.generate_welcome_html()))
+
+        if check_media_server(self.media_server_url):
+            return QUrl(f"{self.media_server_url}/app/media_test.html")
+        return QUrl.fromLocalFile(str(WELCOME_PAGE_PATH.resolve()))
     def __update_title(self, title:str, index):
         """ 更新Tab标题 """
         display_title = title.strip() if title else "Unknown Title"
@@ -1575,6 +1598,33 @@ class Browser_MainWindow(QMainWindow): # 浏览器主窗口
         else:
             super().keyPressEvent(event)
     
+    def _cleanup_webviews(self):
+        """释放 QWebEngine 页面，避免关闭窗口后进程残留。"""
+        if hasattr(self, "download_dock"):
+            self.download_dock.setVisible(False)
+        if hasattr(self, "_dev_tools_dock") and self._dev_tools_dock is not None:
+            self._dev_tools_dock.setVisible(False)
+
+        for index in range(self.tabs.count() - 1, -1, -1):
+            tab = self.tabs.widget(index)
+            if tab is None:
+                continue
+            if hasattr(tab, "stop"):
+                tab.stop()
+            elif hasattr(tab, "webview"):
+                tab.webview.stop()
+                page = tab.webview.page()
+                tab.webview.setPage(None)
+                if page is not None:
+                    page.deleteLater()
+                tab.webview.deleteLater()
+        QCoreApplication.processEvents()
+
+    def _quit_application(self):
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def closeEvent(self, event):
         """ 窗口关闭事件 - 确保 QWebEngine 资源正确清理 """
         spontaneous = event.spontaneous()
@@ -1590,23 +1640,18 @@ class Browser_MainWindow(QMainWindow): # 浏览器主窗口
                 event.ignore()
                 return
 
-        # 停止所有加载
-        for i in range(self.tabs.count()):
-            tab = self.tabs.widget(i)
-            if tab and hasattr(tab, 'webview'):
-                tab.webview.stop()
-        
-        # 清理所有媒体流
+        self._cleanup_webviews()
+
         if hasattr(self, 'media_stream_manager'):
             self.media_stream_manager.cleanup_all_streams()
-        
-        # 接受关闭事件
+
         event.accept()
-        # 调用父类的 closeEvent
         super().closeEvent(event)
+
+        if self._standalone:
+            QTimer.singleShot(0, self._quit_application)
     
     def close(self):
-        # 不要退出整个应用程序，只关闭窗口
         return super().close()
     
     def play_video_stream(self, video_url, video_format='mp4', width=None, height=None, fps=None):
@@ -1661,8 +1706,9 @@ class Browser_MainWindow(QMainWindow): # 浏览器主窗口
 
 # 启动浏览器
 def start_browser():
-    app = ensure_application()
-    browser = Browser_MainWindow()
+    app = ensure_application(standalone=True)
+    browser = Browser_MainWindow(standalone=True)
+    browser.destroyed.connect(lambda *_: QTimer.singleShot(0, lambda: app.quit() if QApplication.instance() else None))
     browser.show()
     sys.exit(app.exec_())
 

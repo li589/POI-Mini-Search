@@ -212,8 +212,8 @@
 
         .player-status {
             position: absolute;
-            left: 10px;
-            bottom: 10px;
+            left: 16px;
+            bottom: 16px;
             padding: 8px 12px;
             background: rgba(0, 0, 0, 0.65);
             color: #fff;
@@ -221,6 +221,55 @@
             font-size: 13px;
             z-index: 10000;
             max-width: 70%;
+        }
+
+        .modal-player {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.92);
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 58px 24px 24px;
+        }
+
+        .modal-player video {
+            width: min(1100px, 96vw);
+            height: min(620px, 72vh);
+            background: #000;
+            object-fit: contain;
+            border-radius: 12px;
+            outline: 1px solid rgba(255, 255, 255, 0.15);
+        }
+
+        .modal-player .close-button {
+            position: absolute;
+            top: 14px;
+            right: 18px;
+            padding: 10px 18px;
+            background: #ef4444;
+            color: #fff;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            z-index: 10001;
+        }
+
+        .modal-player .manual-play-button {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 14px 24px;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 999px;
+            background: rgba(102, 126, 234, 0.92);
+            color: white;
+            cursor: pointer;
+            font-size: 16px;
+            z-index: 10001;
         }
     </style>
 </head>
@@ -258,10 +307,9 @@
                 <h2>🎥 视频演示</h2>
                 <div class="video-grid">
                     <div class="video-card">
-                        <video controls>
-                            <source src="http://vjs.zencdn.net/v/oceans.mp4" type="video/mp4">
-                            您的浏览器不支持视频标签
-                        </video>
+                        <div class="video-preview" style="background: #1a1a2e; display: flex; justify-content: center; align-items: center; height: 200px; border-radius: 8px;">
+                            <span style="color: #888; font-size: 48px;">▶</span>
+                        </div>
                         <div class="video-info">
                             <h4>标准 MP4 视频</h4>
                             <p>使用 H.264 编码的 MP4 格式视频</p>
@@ -270,10 +318,9 @@
                     </div>
                     
                     <div class="video-card">
-                        <video controls>
-                            <source src="http://vjs.zencdn.net/v/oceans.webm" type="video/webm">
-                            您的浏览器不支持视频标签
-                        </video>
+                        <div class="video-preview" style="background: #1a1a2e; display: flex; justify-content: center; align-items: center; height: 200px; border-radius: 8px;">
+                            <span style="color: #888; font-size: 48px;">▶</span>
+                        </div>
                         <div class="video-info">
                             <h4>WebM 格式视频</h4>
                             <p>使用 VP8/VP9 编码的 WebM 格式</p>
@@ -287,10 +334,10 @@
                 <h2>📡 流媒体演示</h2>
                 <div class="video-grid">
                     <div class="video-card">
-                        <video controls>
-                            <source src="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" type="application/x-mpegURL">
-                            您的浏览器不支持视频标签
-                        </video>
+                        <!-- 不在这里设置 src，让用户通过按钮触发播放 -->
+                        <div class="video-preview" style="background: #1a1a2e; display: flex; justify-content: center; align-items: center; height: 200px; border-radius: 8px;">
+                            <span style="color: #888; font-size: 48px;">▶</span>
+                        </div>
                         <div class="video-info">
                             <h4>HLS 流媒体</h4>
                             <p>HTTP Live Streaming 示例</p>
@@ -309,6 +356,10 @@
                 <div class="status-item">
                     <span class="status-label">FFmpeg</span>
                     <span class="status-value" id="ffmpeg-status">就绪</span>
+                </div>
+                <div class="status-item">
+                    <span class="status-label">HLS.js</span>
+                    <span class="status-value" id="hls-status">检查中...</span>
                 </div>
                 <div class="status-item">
                     <span class="status-label">支持的协议</span>
@@ -331,18 +382,185 @@
     
     <script>
         let demoCacheController = null;
+        let hlsPlayer = null;
+        let dashPlayer = null;
+        const MEDIA_SERVER = window.__qtMediaServer
+            || `${window.location.protocol}//${window.location.host}`
+            || 'http://127.0.0.1:18080';
+
+        function setStatus(message, isError = false) {
+            const statusElement = document.getElementById('demo-video-status');
+            if (!statusElement) return;
+            statusElement.textContent = message;
+            statusElement.style.background = isError ? 'rgba(185, 28, 28, 0.82)' : 'rgba(0, 0, 0, 0.65)';
+        }
+
+        function showManualPlayButton(videoElement) {
+            const container = document.getElementById('demo-video-container');
+            if (!container || document.getElementById('manual-play-button')) return;
+            const playButton = document.createElement('button');
+            playButton.id = 'manual-play-button';
+            playButton.className = 'manual-play-button';
+            playButton.textContent = '点击播放';
+            playButton.onclick = () => {
+                videoElement.play().then(() => {
+                    playButton.remove();
+                    setStatus('正在播放...');
+                }).catch((error) => {
+                    setStatus(`播放失败：${error.message}`, true);
+                });
+            };
+            container.appendChild(playButton);
+        }
+
+        function tryPlay(videoElement, successText = '正在播放...') {
+            return videoElement.play().then(() => {
+                const playButton = document.getElementById('manual-play-button');
+                if (playButton) playButton.remove();
+                setStatus(successText);
+            }).catch((error) => {
+                console.warn('Auto play was blocked or failed:', error);
+                setStatus('已准备好，请点击视频控件或中间按钮播放');
+                showManualPlayButton(videoElement);
+            });
+        }
+
+        function buildStreamUrl(url, format) {
+            const streamFormat = format === 'hls' || format === 'dash' ? 'webm' : (format || 'webm');
+            return `${MEDIA_SERVER}/stream/${streamFormat}?url=${encodeURIComponent(url)}`;
+        }
+
+        async function resolvePlayableUrl(url, format) {
+            const response = await fetch(`${MEDIA_SERVER}/api/cache-media`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url, format })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.cache_url) {
+                throw new Error(data.error || `媒体服务器返回 ${response.status}`);
+            }
+            return data;
+        }
+
+        function createPlayerContainer() {
+            let videoContainer = document.getElementById('demo-video-container');
+            if (videoContainer) {
+                return videoContainer;
+            }
+            videoContainer = document.createElement('div');
+            videoContainer.id = 'demo-video-container';
+            videoContainer.className = 'modal-player';
+
+            const closeBtn = document.createElement('button');
+            closeBtn.textContent = '关闭';
+            closeBtn.className = 'close-button';
+            closeBtn.onclick = closeDemoPlayer;
+            videoContainer.appendChild(closeBtn);
+
+            const video = document.createElement('video');
+            video.id = 'demo-video-player';
+            video.controls = true;
+            video.playsInline = true;
+            video.preload = 'metadata';
+            video.controlsList = 'nodownload';
+            videoContainer.appendChild(video);
+
+            const status = document.createElement('div');
+            status.id = 'demo-video-status';
+            status.className = 'player-status';
+            videoContainer.appendChild(status);
+
+            document.body.appendChild(videoContainer);
+            return videoContainer;
+        }
+
+        function closeDemoPlayer() {
+            if (demoCacheController) {
+                demoCacheController.abort();
+                demoCacheController = null;
+            }
+            const currentVideo = document.getElementById('demo-video-player');
+            if (currentVideo) {
+                if (currentVideo.hlsPlayer) {
+                    currentVideo.hlsPlayer.destroy();
+                    currentVideo.hlsPlayer = null;
+                }
+                if (currentVideo.dashPlayer) {
+                    currentVideo.dashPlayer.reset();
+                    currentVideo.dashPlayer = null;
+                }
+                currentVideo.pause();
+                currentVideo.removeAttribute('src');
+                currentVideo.load();
+            }
+            const videoContainer = document.getElementById('demo-video-container');
+            if (videoContainer) videoContainer.remove();
+        }
+
+        // 加载 HLS.js
+        function loadHlsJs() {
+            return new Promise((resolve, reject) => {
+                if (window.Hls) {
+                    resolve();
+                    return;
+                }
+                
+                const loadLocal = () => {
+                    const localScript = document.createElement('script');
+                    localScript.src = `${MEDIA_SERVER.replace(/\/$/, '')}/js/lib/hls.min.js`;
+                    localScript.onload = resolve;
+                    localScript.onerror = () => reject(new Error('HLS.js load failed'));
+                    document.head.appendChild(localScript);
+                };
+
+                const script = document.createElement('script');
+                script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.4.12/dist/hls.min.js';
+                const timeout = setTimeout(loadLocal, 2500);
+                script.onload = () => { clearTimeout(timeout); resolve(); };
+                script.onerror = () => { clearTimeout(timeout); loadLocal(); };
+                document.head.appendChild(script);
+            });
+        }
+
+        // 加载 dash.js
+        function loadDashJs() {
+            return new Promise((resolve, reject) => {
+                if (window.dashjs) {
+                    resolve();
+                    return;
+                }
+                
+                // 超时处理：5秒后失败
+                const timeout = setTimeout(() => {
+                    reject(new Error('dash.js load timeout'));
+                }, 5000);
+                
+                const script = document.createElement('script');
+                script.src = 'https://cdn.dashjs.org/latest/dash.all.min.js';
+                script.onload = () => { clearTimeout(timeout); resolve(); };
+                script.onerror = () => { clearTimeout(timeout); reject(new Error('CDN load failed')); };
+                document.head.appendChild(script);
+            });
+        }
 
         // 检查媒体服务器状态
         async function checkServerStatus() {
             const statusElement = document.getElementById('server-status');
+            const ffmpegStatus = document.getElementById('ffmpeg-status');
+            const hlsStatus = document.getElementById('hls-status');
             
             try {
-                const response = await fetch('http://localhost:8000/health');
+                const response = await fetch(`${MEDIA_SERVER.replace(/\/$/, '')}/health`);
                 const data = await response.json();
                 
                 if (data.status === 'ok') {
                     statusElement.textContent = `运行中 (${data.active_streams} 个活动流)`;
                     statusElement.className = 'status-value ok';
+                    if (data.ffmpeg_path) {
+                        ffmpegStatus.textContent = data.ffmpeg_path.split(/[\\/]/).pop();
+                        ffmpegStatus.className = 'status-value ok';
+                    }
                 } else {
                     statusElement.textContent = '异常';
                     statusElement.className = 'status-value error';
@@ -350,60 +568,94 @@
             } catch (error) {
                 statusElement.textContent = '未运行';
                 statusElement.className = 'status-value error';
+                ffmpegStatus.textContent = '不可用';
+                ffmpegStatus.className = 'status-value error';
+            }
+
+            // 检查 HLS.js
+            if (window.Hls && window.Hls.isSupported()) {
+                hlsStatus.textContent = '支持';
+                hlsStatus.className = 'status-value ok';
+            } else if (window.Hls) {
+                hlsStatus.textContent = 'Safari 原生支持';
+                hlsStatus.className = 'status-value ok';
+            } else {
+                hlsStatus.textContent = '不支持';
+                hlsStatus.className = 'status-value error';
             }
         }
         
+        // 播放 HLS 流
+        async function playHlsStream(videoElement, url) {
+            try {
+                await loadHlsJs();
+                
+                // 销毁旧的播放器
+                if (videoElement.hlsPlayer) {
+                    videoElement.hlsPlayer.destroy();
+                }
+                
+                if (window.Hls && window.Hls.isSupported()) {
+                    const hls = new window.Hls({
+                        enableWorker: true,
+                        lowLatencyMode: false,
+                        backBufferLength: 90
+                    });
+                    
+                    hls.loadSource(url);
+                    hls.attachMedia(videoElement);
+                    
+                    hls.on(window.Hls.Events.ERROR, function(event, data) {
+                        if (data.fatal) {
+                            console.error('HLS Error:', data);
+                            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+                                hls.startLoad();
+                            } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+                                hls.recoverMediaError();
+                            } else {
+                                hls.destroy();
+                            }
+                        }
+                    });
+                    
+                    videoElement.hlsPlayer = hls;
+                    videoElement.dataset.hlsLoaded = '1';
+                    return hls;
+                } else if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
+                    // Safari 原生支持
+                    videoElement.src = url;
+                    videoElement.dataset.hlsNative = '1';
+                    return null;
+                } else {
+                    console.error('HLS not supported');
+                    return null;
+                }
+            } catch (error) {
+                console.error('Failed to play HLS:', error);
+                return null;
+            }
+        }
+
+        async function playViaProxy(videoElement, url, format, requestId) {
+            const playable = await resolvePlayableUrl(url, format);
+            if (videoElement.dataset.requestId !== requestId) return;
+            setStatus(playable.delivery === 'cache' ? '缓存完成，正在载入播放器...' : '正在载入实时转码流...');
+            videoElement.src = playable.cache_url;
+            videoElement.load();
+        }
+
         // 播放演示视频
         async function playDemoVideo(url, format) {
             console.log('Playing video:', url, 'Format:', format);
             
-            // 创建或获取视频容器
-            let videoContainer = document.getElementById('demo-video-container');
-            if (!videoContainer) {
-                videoContainer = document.createElement('div');
-                videoContainer.id = 'demo-video-container';
-                videoContainer.style.cssText = 'position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 80%; height: 80%; background: black; z-index: 9999; display: flex; justify-content: center; align-items: center;';
-                
-                // 添加关闭按钮
-                const closeBtn = document.createElement('button');
-                closeBtn.textContent = '关闭';
-                closeBtn.style.cssText = 'position: absolute; top: 10px; right: 10px; padding: 10px 20px; background: red; color: white; border: none; cursor: pointer; z-index: 10000;';
-                closeBtn.onclick = () => {
-                    if (demoCacheController) {
-                        demoCacheController.abort();
-                        demoCacheController = null;
-                    }
-                    const currentVideo = document.getElementById('demo-video-player');
-                    if (currentVideo) {
-                        currentVideo.pause();
-                        currentVideo.removeAttribute('src');
-                        currentVideo.load();
-                    }
-                    videoContainer.remove();
-                };
-                videoContainer.appendChild(closeBtn);
-                
-                // 添加视频元素
-                const video = document.createElement('video');
-                video.id = 'demo-video-player';
-                video.controls = true;
-                video.style.cssText = 'max-width: 100%; max-height: 100%;';
-                video.preload = 'auto';
-                videoContainer.appendChild(video);
-
-                const status = document.createElement('div');
-                status.id = 'demo-video-status';
-                status.className = 'player-status';
-                videoContainer.appendChild(status);
-                
-                document.body.appendChild(videoContainer);
-            }
-            
-            // 设置视频源并播放
+            const videoContainer = createPlayerContainer();
             const videoElement = document.getElementById('demo-video-player');
-            const statusElement = document.getElementById('demo-video-status');
             const requestId = String(Date.now());
 
+            if (videoElement.hlsPlayer) {
+                videoElement.hlsPlayer.destroy();
+                videoElement.hlsPlayer = null;
+            }
             if (demoCacheController) {
                 demoCacheController.abort();
             }
@@ -412,76 +664,67 @@
             videoElement.pause();
             videoElement.removeAttribute('src');
             videoElement.load();
-            statusElement.textContent = '正在缓存到临时文件，请稍候...';
 
-            let playbackUrl = '';
-            try {
-                const response = await fetch('http://localhost:8000/api/cache-media', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ url, format }),
-                    signal: demoCacheController.signal
-                });
+            videoElement.onloadedmetadata = () => {
+                if (videoElement.dataset.requestId !== requestId) return;
+                setStatus('媒体已准备好，正在播放...');
+                tryPlay(videoElement);
+            };
 
-                const result = await response.json();
-                if (!response.ok) {
-                    throw new Error(result.error || '缓存失败');
-                }
-                if (videoElement.dataset.requestId !== requestId) {
+            videoElement.oncanplay = () => {
+                if (videoElement.dataset.requestId !== requestId) return;
+                tryPlay(videoElement);
+            };
+
+            videoElement.onerror = async () => {
+                if (videoElement.dataset.requestId !== requestId) return;
+                if (videoElement.dataset.proxyFallback === '1') {
+                    const error = videoElement.error;
+                    const detail = error ? `错误码 ${error.code}` : '未知错误';
+                    setStatus(`播放失败：${detail}`, true);
                     return;
                 }
-                playbackUrl = result.cache_url;
-                videoElement.src = playbackUrl;
-                statusElement.textContent = result.reused
-                    ? '已命中缓存，正在加载本地临时文件...'
-                    : '缓存完成，正在加载本地临时文件...';
-            } catch (error) {
-                if (error.name === 'AbortError') {
-                    return;
+                try {
+                    videoElement.dataset.proxyFallback = '1';
+                    setStatus('原生播放失败，尝试代理解码...');
+                    await playViaProxy(videoElement, url, format, requestId);
+                } catch (error) {
+                    setStatus(`媒体准备失败：${error.message}`, true);
                 }
-                console.error('Failed to cache demo stream:', url, error);
-                statusElement.textContent = `缓存失败: ${error.message || error}`;
+            };
+
+            if (format === 'hls') {
+                setStatus('正在加载 HLS 流...');
+                try {
+                    await playHlsStream(videoElement, url);
+                    await tryPlay(videoElement);
+                } catch (error) {
+                    console.warn('HLS native failed, fallback to proxy:', error);
+                    try {
+                        setStatus('HLS 直连失败，尝试代理解码...');
+                        await playViaProxy(videoElement, url, format, requestId);
+                    } catch (proxyError) {
+                        setStatus(`播放失败：${proxyError.message}`, true);
+                    }
+                }
                 return;
             }
 
-            const attemptPlay = () => {
-                if (videoElement.dataset.requestId !== requestId) {
-                    return;
-                }
-                videoElement.play().catch((error) => {
-                    console.error('Failed to play demo stream:', playbackUrl, error);
-                    statusElement.textContent = `播放失败: ${error}`;
-                });
-            };
+            if (format === 'mp4' || format === 'webm') {
+                setStatus('正在加载视频...');
+                videoElement.src = url;
+                videoElement.load();
+                return;
+            }
 
-            videoElement.onloadedmetadata = () => {
-                if (videoElement.dataset.requestId !== requestId) {
-                    return;
-                }
-                const duration = videoElement.duration;
-                if (Number.isFinite(duration) && duration > 0) {
-                    statusElement.textContent = `缓存文件已就绪，时长 ${duration.toFixed(1)} 秒，可拖动进度条。`;
-                } else {
-                    statusElement.textContent = '缓存文件已加载，正在尝试播放...';
-                }
-                attemptPlay();
-            };
-
-            videoElement.onerror = () => {
-                if (videoElement.dataset.requestId !== requestId) {
-                    return;
-                }
-                statusElement.textContent = '播放失败，请稍后重试或切换其他视频。';
-            };
-
-            videoElement.onended = () => {
-                if (videoElement.dataset.requestId !== requestId) {
-                    return;
-                }
-                statusElement.textContent = '播放结束。';
-            };
+            setStatus('正在转码缓存媒体，请稍候...');
+            try {
+                await playViaProxy(videoElement, url, format, requestId);
+            } catch (error) {
+                console.error('Media prepare error:', error);
+                if (videoElement.dataset.requestId !== requestId) return;
+                setStatus(`媒体准备失败：${error.message}`, true);
+            }
         }
         
         // 页面加载时检查服务器状态

@@ -1,11 +1,11 @@
 import sys
 import time
-import multiprocessing
+import json
 from pathlib import Path
 from tqdm import tqdm
 import pandas as pd
 # QT库
-from PyQt5.QtWidgets import  (QApplication, QMainWindow, QFileDialog, QActionGroup)
+from PyQt5.QtWidgets import  (QApplication, QMainWindow, QFileDialog, QActionGroup, QMessageBox)
 import PyQt5.QtCore as qt_Core
 from PyQt5.QtCore import QThread, QCoreApplication, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QStandardItemModel, QStandardItem, QIcon
@@ -14,8 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from project_paths import icon_path
-from main_app.core import geocodeSearch_QThread, keywordSearch_QThread, peripheralSearch_QThread
+from project_paths import icon_path, user_config_path
+from main_app.core import Amap, BaiduMap, geocodeSearch_QThread, keywordSearch_QThread, peripheralSearch_QThread
 # UI类
 from main_app.ui.main_window import Ui_MainWindow
 from main_app.ui.amap_setting import AmapConfigDialog
@@ -29,10 +29,36 @@ class Map_API_Config:
     __dialog_instance = None  # 用于存储对话框实例
     __dialog_running = False  # 用于标记对话框是否正在运行
     __change_callback = None
+    __config_file = user_config_path("map_api_config.json")
     def __init__(self, api_dict = None, default_engine = None):
         self.__api_dictionary = api_dict if api_dict else {}
         self.__default_api_engine = default_engine if default_engine else "amap"
+        self.__load_from_disk()
         print("Info:__init__ -> Map API configuration initialized.")
+
+    def __load_from_disk(self):
+        if not self.__config_file.exists():
+            return
+        try:
+            with open(self.__config_file, "r", encoding="utf-8") as file:
+                config = json.load(file)
+            if isinstance(config.get("api_dict"), dict):
+                self.__api_dictionary.update(config["api_dict"])
+            if config.get("default_engine"):
+                self.__default_api_engine = str(config["default_engine"]).lower()
+        except Exception as e:
+            print(f"Warning:__load_from_disk -> failed to load config: {e}")
+
+    def __save_to_disk(self):
+        try:
+            payload = {
+                "default_engine": self.__default_api_engine,
+                "api_dict": self.__api_dictionary,
+            }
+            with open(self.__config_file, "w", encoding="utf-8") as file:
+                json.dump(payload, file, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"Warning:__save_to_disk -> failed to save config: {e}")
 
     def show_amap_configuration(self):
         if not self.__dialog_running:
@@ -55,6 +81,7 @@ class Map_API_Config:
         self.__api_dictionary.update(user_input["api_dict"])
         print(f"Info:handle_user_input -> api_dict: {self.__api_dictionary}")
         print(f"Info:handle_user_input -> default_api_engine: {self.__default_api_engine}")
+        self.__save_to_disk()
         self._emit_change()
     def clear_dialog_running_flag(self):
         self.__dialog_running = False
@@ -62,6 +89,7 @@ class Map_API_Config:
 
     def set_new_init_dict(self, init_dict):
         self.__api_dictionary.update(init_dict)
+        self.__save_to_disk()
         self._emit_change()
 
     def set_change_callback(self, callback):
@@ -125,6 +153,9 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.actionAmap.triggered.connect(self.open_amap_doc)
         self.actionBaidumap.triggered.connect(self.open_baidumap_doc)
         self.actionExportFile.triggered.connect(self.export_file)
+        self.actionAdvanceSearch.triggered.connect(self.batch_geocode_file)
+        self.searchRes_tableView.doubleClicked.connect(self.copy_selected_cell)
+        self.searchRes_tableView.setToolTip("双击单元格可复制内容；表头可点击排序")
         # 初始化geocodeSearch线程
         self.geocodeSearch_thread = geocodeSearch_QThread(self, self.map_engine)
         self.geocodeSearch_thread.signal.connect(self.update_text_browser)  # type: ignore
@@ -176,7 +207,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             # 如果标题不匹配，说明需要加载新 URL
             if current_title != expected_title:
                 # 先关闭旧窗口，等待清理完成
-                self.__browser_window.close()
+                self.__browser_window.request_close("switch_documentation")
                 self.__browser_window.deleteLater()
                 self.__browser_window = None
                 # 给时间让 QWebEngine 清理资源，处理事件循环
@@ -321,6 +352,78 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         if msg is not None:
             self.__msg = msg + f"{self.__current_time_info()}：{self.__msg}" + '\n'
             self.textBrowser.setText(self.__msg)
+
+    @pyqtSlot()
+    def copy_selected_cell(self):
+        index = self.searchRes_tableView.currentIndex()
+        if not index.isValid():
+            return
+        value = self.searchRes_tableView.model().data(index)
+        QApplication.clipboard().setText(str(value or ""))
+        self.statusbar.showMessage("已复制单元格内容", 2000)
+
+    @pyqtSlot()
+    def batch_geocode_file(self):
+        input_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择批量地址文件",
+            "",
+            "表格文件 (*.xlsx *.csv);;Excel 文件 (*.xlsx);;CSV 文件 (*.csv)"
+        )
+        if not input_path:
+            return
+        output_path, output_type = QFileDialog.getSaveFileName(
+            self,
+            "选择批量地理编码导出路径",
+            "",
+            "Excel 文件 (*.xlsx);;CSV 文件 (*.csv);;JSON 文件 (*.json)"
+        )
+        if not output_path:
+            return
+        try:
+            if input_path.lower().endswith(".xlsx"):
+                source_df = pd.read_excel(input_path)
+            else:
+                source_df = pd.read_csv(input_path)
+            address_col = "address" if "address" in source_df.columns else None
+            if address_col is None:
+                for candidate in ("地址", "address_name", "formatted_address"):
+                    if candidate in source_df.columns:
+                        address_col = candidate
+                        break
+            if address_col is None:
+                QMessageBox.warning(self, "批量地址地理编码", "输入文件需要包含 address 或 地址 列。")
+                return
+            city_col = "city" if "city" in source_df.columns else ("城市" if "城市" in source_df.columns else None)
+            self.statusbar.showMessage("批量地理编码处理中，请稍候...")
+            processor = Amap(self.map_engine.get_map_init_dict()) if self.map_engine.get_map_engine().lower() in ("amap", "gaode") else BaiduMap(self.map_engine.get_map_init_dict())
+            rows = []
+            total = len(source_df)
+            self.searchRes_progressBar.setValue(0)
+            for row_index, row in source_df.iterrows():
+                address = str(row.get(address_col, "")).strip()
+                city = str(row.get(city_col, "")).strip() if city_col else None
+                results = processor.get_geocoding_query_res(address, city or None) if address else []
+                if not results:
+                    rows.append({**row.to_dict(), "geocode_status": "not_found"})
+                else:
+                    for result in results:
+                        rows.append({**row.to_dict(), "geocode_status": "ok", **result})
+                self.searchRes_progressBar.setValue(int((row_index + 1) / max(total, 1) * 100))
+                QApplication.processEvents()
+            result_df = pd.DataFrame(rows)
+            if "xlsx" in output_type:
+                result_df.to_excel(output_path, index=False)
+            elif "json" in output_type:
+                result_df.to_json(output_path, orient="records", force_ascii=False, indent=2)
+            else:
+                result_df.to_csv(output_path, index=False, encoding="utf-8-sig")
+            self.__msg += f"{self.__current_time_info()}：批量地理编码完成，共输出 {len(result_df)} 行\n"
+            self.textBrowser.setText(self.__msg)
+            self.statusbar.showMessage(f"批量地理编码完成：{output_path}", 5000)
+        except Exception as e:
+            QMessageBox.critical(self, "批量地址地理编码", f"处理失败：{e}")
+            self.statusbar.showMessage("批量地理编码失败", 5000)
     def resizeEvent(self, a0):
         if not self.resize_timer.isActive():
             self.resize_timer.start(100)  # 延迟100ms处理避免频繁触发
@@ -329,7 +432,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.apply_responsive_metrics(self)
     def __cleanup_child_windows(self):
         if self.__browser_window is not None:
-            self.__browser_window.close()
+            self.__browser_window.request_close("main_window_cleanup")
             self.__browser_window.deleteLater()
             self.__browser_window = None
     def closeEvent(self, event):
@@ -352,7 +455,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self,
             "选择导出路径",
             "",
-            "Excel 文件 (*.xlsx);;CSV 文件 (*.csv);;文本文件 (*.txt)"
+            "Excel 文件 (*.xlsx);;CSV 文件 (*.csv);;JSON 文件 (*.json);;HTML 文件 (*.html);;文本文件 (*.txt)"
         )
         if file_path:
             df:pd.DataFrame|None = self.__ToDataframe_converter(self.__res_model)
@@ -362,14 +465,22 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     df.to_excel(file_path, index=False)
                     print(f"Info:export_file -> 已导出为 Excel 文件: {file_path}")
                 elif "csv" in file_type:
-                    df.to_csv(file_path, index=False)
+                    df.to_csv(file_path, index=False, encoding="utf-8-sig")
                     print(f"Info:export_file -> 已导出为 CSV 文件: {file_path}")
+                elif "json" in file_type:
+                    df.to_json(file_path, orient="records", force_ascii=False, indent=2)
+                    print(f"Info:export_file -> 已导出为 JSON 文件: {file_path}")
+                elif "html" in file_type:
+                    df.to_html(file_path, index=False, escape=False)
+                    print(f"Info:export_file -> 已导出为 HTML 文件: {file_path}")
                 elif "txt" in file_type:
                     # 将 DataFrame 转为字符串并导出为 txt
-                    with open(file_path, "w") as f:
+                    with open(file_path, "w", encoding="utf-8") as f:
                         f.write(df.to_string())
                     print(f"Info:export_file -> 已导出为 TXT 文件: {file_path}")
+                self.statusbar.showMessage(f"导出完成：{file_path}", 5000)
             else:
+                QMessageBox.information(self, "导出文件", "当前没有可导出的查询结果。")
                 print("Warning:export_file -> 无数据可导出")
 
 def run():

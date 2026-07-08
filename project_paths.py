@@ -30,6 +30,12 @@ def browser_runtime_path(*parts: str) -> Path:
     return runtime_path("components", "browser", "runtime", *parts)
 
 
+def user_config_path(*parts: str) -> Path:
+    config_dir = Path.home() / ".poi_mini_search"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    return config_dir.joinpath(*parts)
+
+
 def collect_data_entries(relative_dir: str) -> list[tuple[str, str]]:
     base_path = source_path(*Path(relative_dir).parts)
     if not base_path.exists():

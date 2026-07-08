@@ -751,7 +751,7 @@ class Ui_MainWindow(object):
         self.searchRes_progressBar = QProgressBar()
         self.searchRes_progressBar.setContextMenuPolicy(qt_Core.Qt.ContextMenuPolicy.CustomContextMenu)
         self.searchRes_progressBar.setAutoFillBackground(True)
-        self.searchRes_progressBar.setProperty("value", 24)
+        self.searchRes_progressBar.setProperty("value", 0)
         self.searchRes_progressBar.setTextDirection(QProgressBar.TopToBottom)
         self.searchRes_progressBar.setStyleSheet(
             "QProgressBar {border: 1px solid grey; border-radius: 3px; background-color: #FFFFFF; text-align:center;}"
@@ -829,6 +829,7 @@ class Ui_MainWindow(object):
         self.map_select.addAction(self.actiongaode)
         self.map_select.addAction(self.actionbaidu)
         self.option_menu.addAction(self.actionExportFile)
+        self.option_menu.addAction(self.actionAdvanceSearch)
         self.option_menu.addAction(self.map_select.menuAction())
         self.option_menu.addSeparator()
         self.option_menu.addAction(self.actionQuit)
@@ -871,7 +872,7 @@ class Ui_MainWindow(object):
         self.mapHelp_menu.setTitle(_translate("MainWindow", "地图帮助"))
         self.actionExportFile.setText(_translate("MainWindow", "导出文件"))
         self.actionQuit.setText(_translate("MainWindow", "退出"))
-        self.actionAdvanceSearch.setText(_translate("MainWindow", "高级编辑"))
+        self.actionAdvanceSearch.setText(_translate("MainWindow", "批量地址地理编码"))
         self.actionAmap.setText(_translate("MainWindow", "高德地图文档"))
         self.actionBaidumap.setText(_translate("MainWindow", "百度地图文档"))
         self.actiongaode.setText(_translate("MainWindow", "高德"))

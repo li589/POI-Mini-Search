@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from collections import deque
 from urllib.parse import quote
-from flask import Flask, request, Response, jsonify, send_file
+from flask import Flask, request, Response, jsonify, send_file, send_from_directory
 from flask_sock import Sock
 from flask_cors import CORS
 import socket
@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from project_paths import browser_runtime_path
+from project_paths import browser_runtime_path, browser_frontend_path
 
 ######################媒体流服务器####################
 app = Flask(__name__)
@@ -32,34 +32,58 @@ STREAM_PROCS = {}  # 存储活动的流媒体进程
 FFMPEG_PATH = None
 FFMPEG_ENCODERS = None
 SERVER_RUNNING = False
-MEDIA_SERVER_API_VERSION = 4
-MEDIA_SERVER_SIGNATURE = "browser-media-server-20250416"
+MEDIA_SERVER_API_VERSION = 5
+MEDIA_SERVER_SIGNATURE = "browser-media-server-20250708"
 CACHE_DIR = Path(tempfile.gettempdir()) / "easy_web_media_cache"
 CACHE_LOCK = threading.Lock()
 CACHE_FILE_EXTENSION = "webm"
 CACHE_TTL_SECONDS = 6 * 60 * 60
+FRONTEND_ROOT = browser_frontend_path()
+
+
+@app.route('/app/')
+@app.route('/app/<path:filename>')
+def serve_app_page(filename='media_test.html'):
+    """通过 HTTP 提供浏览器前端测试页，避免 file:// 下的跨域限制。"""
+    return send_from_directory(str(FRONTEND_ROOT / 'pages'), filename)
+
+
+@app.route('/js/<path:filename>')
+def serve_frontend_js(filename):
+    return send_from_directory(str(FRONTEND_ROOT / 'js'), filename)
+
 
 def find_ffmpeg():
-    """查找 ffmpeg 路径"""
+    """查找 FFmpeg 路径，优先使用系统最新版本"""
     global FFMPEG_PATH
     if FFMPEG_PATH:
         return FFMPEG_PATH
     
     import shutil
     
-    # 优先使用浏览器组件自带的 ffmpeg
-    ext_ffmpeg = browser_runtime_path('ffmpeg', 'ffmpeg.exe' if sys.platform == 'win32' else 'ffmpeg')
-    if os.path.exists(ext_ffmpeg):
-        FFMPEG_PATH = str(ext_ffmpeg)
-        print(f"Info: find_ffmpeg -> FFmpeg Path: {FFMPEG_PATH}")
-        return FFMPEG_PATH
-    
-    # 在 PATH 中查找
+    # 优先在 PATH 中查找系统 FFmpeg（通常是最新版本）
     system_ffmpeg = shutil.which('ffmpeg')
     if system_ffmpeg:
-        FFMPEG_PATH = system_ffmpeg
-        print(f"Info: find_ffmpeg -> FFmpeg Path: {FFMPEG_PATH}")
-        return FFMPEG_PATH
+        try:
+            result = subprocess.run([system_ffmpeg, '-version'], capture_output=True, text=True, timeout=5)
+            version_line = result.stdout.split('\n')[0] if result.stdout else ''
+            # 检查版本是否足够新
+            if any(v in version_line for v in ['version N-', 'version 4.', 'version 5.', 'version 6.', 'version 7.']):
+                FFMPEG_PATH = system_ffmpeg
+                print(f"Info: find_ffmpeg -> System FFmpeg: {FFMPEG_PATH}")
+                return FFMPEG_PATH
+        except:
+            pass
+    
+    # 其次使用浏览器组件自带的 ffmpeg
+    try:
+        ext_ffmpeg = browser_runtime_path('ffmpeg', 'ffmpeg.exe' if sys.platform == 'win32' else 'ffmpeg')
+        if os.path.exists(ext_ffmpeg):
+            FFMPEG_PATH = str(ext_ffmpeg)
+            print(f"Info: find_ffmpeg -> Bundled FFmpeg: {FFMPEG_PATH}")
+            return FFMPEG_PATH
+    except:
+        pass
     
     print("Warning: find_ffmpeg -> FFmpeg not found.")
     return None
@@ -138,14 +162,62 @@ def has_ffmpeg_encoder(encoder_name):
 
 def build_source_input_args(video_url):
     """根据源地址构造更稳妥的输入参数。"""
-    return ['-i', video_url]
+    normalized_url = (video_url or '').strip().lower()
+    args = []
+    if normalized_url.startswith(('http://', 'https://')):
+        args.extend([
+            '-reconnect', '1',
+            '-reconnect_streamed', '1',
+            '-reconnect_delay_max', '5',
+        ])
+    if normalized_url.endswith(('.m3u8', '.mpd')):
+        args.extend(['-protocol_whitelist', 'file,http,https,tcp,tls,crypto'])
+    args.extend(['-i', video_url])
+    return args
 
 
 def build_h264_codec_args():
     """选择可用的 H.264 编码器。"""
     if has_ffmpeg_encoder('libx264'):
-        return ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency']
+        return ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-crf', '23']
+    if has_ffmpeg_encoder('libx265'):
+        return ['-c:v', 'libx265', '-preset', 'fast']
+    if has_ffmpeg_encoder('h264_qsv'):
+        return ['-c:v', 'h264_qsv']
+    if has_ffmpeg_encoder('h264_nvenc'):
+        return ['-c:v', 'h264_nvenc', '-preset', 'fast']
     return ['-c:v', 'h264']
+
+
+def build_h265_codec_args():
+    """选择可用的 H.265/HEVC 编码器。"""
+    if has_ffmpeg_encoder('libx265'):
+        return ['-c:v', 'libx265', '-preset', 'fast', '-crf', '28']
+    if has_ffmpeg_encoder('hevc_qsv'):
+        return ['-c:v', 'hevc_qsv']
+    if has_ffmpeg_encoder('hevc_nvenc'):
+        return ['-c:v', 'hevc_nvenc', '-preset', 'fast']
+    if has_ffmpeg_encoder('libx264'):
+        return ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency']
+    return ['-c:v', 'libx264', '-preset', 'veryfast']
+
+
+def build_vp9_codec_args():
+    """VP9 编码器参数（高质量低延迟）。"""
+    if has_ffmpeg_encoder('libvpx-vp9'):
+        return ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '4', '-b:v', '0']
+    if has_ffmpeg_encoder('libvpx'):
+        return ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '5', '-b:v', '1M']
+    return None
+
+
+def build_av1_codec_args():
+    """AV1 编码器参数。"""
+    if has_ffmpeg_encoder('libaom-av1'):
+        return ['-c:v', 'libaom-av1', '-cpu-used', '6', '-b:v', '0']
+    if has_ffmpeg_encoder('libsvtav1'):
+        return ['-c:v', 'libsvtav1', '-preset', 'fast']
+    return None
 
 
 def build_aac_codec_args():
@@ -164,60 +236,111 @@ def log_ffmpeg_failure(context, completed_process):
     stderr = (completed_process.stderr or '').strip() or 'Unknown FFmpeg error'
     print(f"Error: {context} -> FFmpeg failed [{completed_process.returncode}]: {stderr}")
 
-def generate_ffmpeg_command(video_url, width=None, height=None, fps=30, format='mp4'):
-    """生成 FFmpeg 转码命令"""
+def generate_ffmpeg_command(video_url, width=None, height=None, fps=30, format='mp4', quality='medium'):
+    """生成 FFmpeg 转码命令
+    
+    Args:
+        video_url: 视频URL
+        width: 输出宽度
+        height: 输出高度
+        fps: 帧率
+        format: 输出格式 (mp4, webm, hls, dash, ts, flv)
+        quality: 质量预设 (low, medium, high)
+    """
     filters = []
     
+    # 质量预设
+    crf_values = {'low': '28', 'medium': '23', 'high': '18'}
+    crf = crf_values.get(quality, '23')
+    video_bitrate = {'low': '500k', 'medium': '1M', 'high': '2M'}.get(quality, '1M')
+    
     if width and height:
-        filters.append(f'scale={width}:{height}')
+        filters.append(f'scale={width}:{height}:force_original_aspect_ratio=decrease')
+    elif height:
+        filters.append(f'scale=-2:{height}')
     
     cmd = [
         FFMPEG_PATH,
         '-nostats',
         '-loglevel', 'error',
     ]
+    
+    # 添加协议白名单以支持更多协议
     cmd.extend(build_source_input_args(video_url))
     cmd.extend([
-        '-vsync', 'cfr',  # 恒定帧率
+        '-vsync', 'cfr',
         '-r', str(fps),
     ])
     
     if filters:
         cmd.extend(['-vf', ','.join(filters)])
     
-    # 根据输出格式配置编码器
+    # 根据格式配置转码参数
     if format == 'hls':
-        cmd.extend(build_h264_codec_args())
+        video_codec = build_h264_codec_args()
+        if 'libx264' in video_codec:
+            video_codec.extend(['-crf', crf])
+        cmd.extend(video_codec)
         cmd.extend(build_aac_codec_args())
         cmd.extend([
             '-f', 'hls',
-            '-hls_time', '4',
+            '-hls_time', '6',
             '-hls_list_size', '0',
+            '-hls_segment_filename', '-',
+            '-hls_flags', 'delete_segments+omit_endlist',
             '-'
         ])
     elif format == 'dash':
-        cmd.extend(build_h264_codec_args())
+        video_codec = build_h264_codec_args()
+        if 'libx264' in video_codec:
+            video_codec.extend(['-crf', crf])
+        cmd.extend(video_codec)
         cmd.extend(build_aac_codec_args())
         cmd.extend([
             '-f', 'dash',
+            '-adaptation_sets', 'id=0,streams=v', 'id=1,streams=a',
+            '-'
+        ])
+    elif format == 'ts':
+        video_codec = build_h264_codec_args()
+        if 'libx264' in video_codec:
+            video_codec.extend(['-crf', crf])
+        cmd.extend(video_codec)
+        cmd.extend(build_aac_codec_args())
+        cmd.extend([
+            '-f', 'mpegts',
+            '-'
+        ])
+    elif format == 'flv':
+        cmd.extend(['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-crf', crf])
+        cmd.extend(build_aac_codec_args())
+        cmd.extend([
+            '-f', 'flv',
             '-'
         ])
     elif format == 'webm':
-        cmd.extend([
-            '-c:v', 'libvpx',
-            '-deadline', 'realtime',
-            '-cpu-used', '5',
-            '-b:v', '1M',
-            '-c:a', 'libvorbis',
-            '-f', 'webm',
-            '-'
-        ])
+        vp9_args = build_vp9_codec_args()
+        if vp9_args:
+            cmd.extend(vp9_args)
+            cmd.extend(['-c:a', 'libopus', '-b:a', '128k'])
+        else:
+            cmd.extend([
+                '-c:v', 'libvpx',
+                '-deadline', 'realtime',
+                '-cpu-used', '5',
+                '-b:v', video_bitrate,
+                '-c:a', 'libvorbis',
+            ])
+        cmd.extend(['-f', 'webm', '-'])
     else:  # mp4 流式输出
-        cmd.extend(build_h264_codec_args())
+        video_codec = build_h264_codec_args()
+        if 'libx264' in video_codec:
+            video_codec.extend(['-crf', crf])
+        cmd.extend(video_codec)
         cmd.extend(build_aac_codec_args())
         cmd.extend([
             '-f', 'mp4',
-            '-movflags', 'frag_keyframe+empty_moov',
+            '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
             '-'
         ])
     
@@ -289,6 +412,8 @@ def build_cache_ffmpeg_command(video_url, output_path):
     ]
     cmd.extend(build_source_input_args(video_url))
     cmd.extend([
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
         '-c:v', 'libvpx',
         '-deadline', 'good',
         '-cpu-used', '2',
@@ -620,6 +745,8 @@ def health_check():
         'api_version': MEDIA_SERVER_API_VERSION,
         'cache_dir': str(CACHE_DIR),
         'server_signature': MEDIA_SERVER_SIGNATURE,
+        'port': int(os.environ.get('PORT', os.environ.get('BROWSER_MEDIA_PORT', 18080))),
+        'media_server': request.host_url.rstrip('/'),
     })
 
 # 路由：停止流
@@ -643,7 +770,7 @@ def signal_handler(signum, frame):
     
     sys.exit(0)
 
-def start_server(port=8000, host='0.0.0.0', use_ssl=False):
+def start_server(port=18080, host='127.0.0.1', use_ssl=False, debug=False):
     """启动媒体流服务器"""
     global SERVER_RUNNING
     
@@ -673,7 +800,7 @@ def start_server(port=8000, host='0.0.0.0', use_ssl=False):
             port=port,
             threaded=True,
             ssl_context=context,
-            debug=False
+            debug=debug
         )
         
         return True
@@ -682,5 +809,6 @@ def start_server(port=8000, host='0.0.0.0', use_ssl=False):
         return False
 
 if __name__ == "__main__":
-    PORT = int(os.environ.get('PORT', 8000))
-    start_server(port=PORT)
+    default_port = int(os.environ.get('PORT', os.environ.get('BROWSER_MEDIA_PORT', 18080)))
+    PORT = default_port
+    start_server(port=PORT, debug=True)

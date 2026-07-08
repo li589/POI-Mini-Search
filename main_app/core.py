@@ -44,6 +44,24 @@ class Amap:
     def set_search_offset(self, search_offset:int):
         self.__search_offset = search_offset # 设置每一页返回的结果数
 
+    def __safe_text(self, data:dict, key:str, default=""):
+        value = data.get(key, default) if isinstance(data, dict) else default
+        if value is None or value == []:
+            return ""
+        return str(value)
+
+    def __safe_location(self, location, source_type="gaode"):
+        try:
+            if not location:
+                return "", None, None
+            location_text = str(location)
+            wgs84_location = self.__local_converter.auto_convert(location_text, source_type, 'wgs84')
+            if len(wgs84_location) >= 2:
+                return location_text, wgs84_location[0], wgs84_location[1]
+        except Exception as e:
+            print(f"Warning:__safe_location -> coordinate convert failed: {e}")
+        return str(location or ""), None, None
+
     def __filter_coordinates_by_range(self, coordinates:list, lon_min:float|int, lon_max:float|int, lat_min:float|int, lat_max:float|int):
         """
         遍历坐标列表，返回处于指定经纬度范围内的坐标
@@ -176,23 +194,23 @@ class Amap:
             if data["status"] == "1" and data["geocodes"]:
                 # res_count = data["count"]
                 for index, item in enumerate(data["geocodes"]):
-                    each_res = {}
-                    each_res['number'] = index
-                    each_res["address"] = str(item["formatted_address"])
-                    each_res["country"] = str(item["country"])
-                    each_res["province"] = str(item["province"])
-                    each_res["city"] = str(item["city"])
-                    each_res["citycode"] = str(item["citycode"])
-                    each_res["district"] = str(item["district"])
-                    each_res["adcode"] = str(item["adcode"])
-                    each_res["street"] = str(item["street"])
-                    each_res["number"] = str(item["number"])
-                    item_location = str(item["location"])
-                    each_res["location"] = item_location
-                    wgs84_location = self.__local_converter.auto_convert(item_location, 'gaode', 'wgs84')
-                    each_res["lon"] = wgs84_location[0]
-                    each_res["lat"] = wgs84_location[1]
-                    each_res["level"] = str(item["level"])
+                    item_location, wgs_lon, wgs_lat = self.__safe_location(item.get("location"), "gaode")
+                    each_res = {
+                        "number": index,
+                        "address": self.__safe_text(item, "formatted_address"),
+                        "country": self.__safe_text(item, "country"),
+                        "province": self.__safe_text(item, "province"),
+                        "city": self.__safe_text(item, "city"),
+                        "citycode": self.__safe_text(item, "citycode"),
+                        "district": self.__safe_text(item, "district"),
+                        "adcode": self.__safe_text(item, "adcode"),
+                        "street": self.__safe_text(item, "street"),
+                        "house_number": self.__safe_text(item, "number"),
+                        "location": item_location,
+                        "lon": wgs_lon,
+                        "lat": wgs_lat,
+                        "level": self.__safe_text(item, "level"),
+                    }
                     res_list.append(each_res)
                 self.rtn_progress = [1, 1]    
                 return res_list
@@ -226,13 +244,14 @@ class Amap:
             return []
         params = {
             "key": self.__web_service_APIkey,
-            "keywords": location_keywords,
-            "types": poi_types
+            "keywords": location_keywords.strip(),
         }
+        if poi_types:
+            params["types"] = str(poi_types).strip()
         if city:  # 如果提供了 city 参数，则添加到请求参数中
-            params["city"] = city
-        params["citylimit"] = citylimit
-        params["children"] = childrenShow
+            params["city"] = str(city).strip()
+        params["citylimit"] = "true" if citylimit else "false"
+        params["children"] = int(childrenShow or 0)
         try:
             page = 0
             data_dict = {}
@@ -260,23 +279,27 @@ class Amap:
                 print(f"Info:get_keyword_search_res -> len each item: {len(dict_item)}")
                 self.rtn_progress[0] += 1
                 for poi_num, poi_data in tqdm(enumerate(dict_item), desc="Each page"):
-                    each_res = {}
-                    each_res["number"] = num
-                    each_res['code'] = str(page_num)+'-'+str(poi_num)
-                    each_res["address"] = str(poi_data["address"])
-                    each_res["name"] = str(poi_data["name"])
-                    each_res["pname"] = str(poi_data["pname"])
-                    each_res["city"] = str(poi_data["cityname"])
-                    each_res["adname"] = str(poi_data["adname"])
-                    each_res["type"] = str(poi_data["type"])
-                    each_res["parent"] = str(poi_data["parent"])
-                    each_res["childtype"] = str(poi_data["childtype"])
-                    each_res["id"] = str(poi_data["id"])
-                    item_location = str(poi_data["location"])
-                    each_res["location"] = item_location
-                    wgs84_location = self.__local_converter.auto_convert(item_location, 'gaode', 'wgs84')
-                    each_res["lon"] = wgs84_location[0]
-                    each_res["lat"] = wgs84_location[1]
+                    item_location, wgs_lon, wgs_lat = self.__safe_location(poi_data.get("location"), "gaode")
+                    each_res = {
+                        "number": num,
+                        "code": str(page_num)+'-'+str(poi_num),
+                        "address": self.__safe_text(poi_data, "address"),
+                        "name": self.__safe_text(poi_data, "name"),
+                        "pname": self.__safe_text(poi_data, "pname"),
+                        "pcode": self.__safe_text(poi_data, "pcode"),
+                        "city": self.__safe_text(poi_data, "cityname"),
+                        "citycode": self.__safe_text(poi_data, "citycode"),
+                        "adname": self.__safe_text(poi_data, "adname"),
+                        "adcode": self.__safe_text(poi_data, "adcode"),
+                        "type": self.__safe_text(poi_data, "type"),
+                        "typecode": self.__safe_text(poi_data, "typecode"),
+                        "parent": self.__safe_text(poi_data, "parent"),
+                        "childtype": self.__safe_text(poi_data, "childtype"),
+                        "id": self.__safe_text(poi_data, "id"),
+                        "location": item_location,
+                        "lon": wgs_lon,
+                        "lat": wgs_lat,
+                    }
                     res_list.append(each_res)
                     num += 1
             print(f"Info:get_keyword_search_res -> length of res_list: {len(res_list)}")
@@ -311,15 +334,15 @@ class Amap:
                 radius = r
         params = {
             "key": self.__web_service_APIkey,
-            "location": center_point_location,
+            "location": center_point_location.strip(),
             "radius": radius
         }
         if keywords:  # 如果提供了 keywords 参数，则添加到请求参数中
-            params["keywords"] = keywords
+            params["keywords"] = str(keywords).strip()
         if types:  # 如果提供了 types 参数，则添加到请求参数中
-            params["types"] = types
+            params["types"] = str(types).strip()
         if city:
-            params["city"] = city
+            params["city"] = str(city).strip()
 
         try:
             page = 0
@@ -348,25 +371,27 @@ class Amap:
                 self.rtn_progress[0] += 1
                 print(f"Info:get_peripheral_search_res -> len each item: {len(dict_item)}")
                 for poi_num, poi_data in tqdm(enumerate(dict_item), desc="Each page"):
-                    each_res = {}
-                    each_res["number"] = num
-                    each_res['code'] = str(page_num)+'-'+str(poi_num)
-                    each_res["address"] = str(poi_data["address"])
-                    each_res["name"] = str(poi_data["name"])
-                    each_res["pname"] = str(poi_data["pname"])
-                    each_res["pcode"] = str(poi_data["pcode"])
-                    each_res["city"] = str(poi_data["cityname"])
-                    each_res["citycode"] = str(poi_data["citycode"])
-                    each_res["adname"] = str(poi_data["adname"])
-                    each_res["type"] = str(poi_data["type"])
-                    each_res["typecode"] = str(poi_data["typecode"])
-                    each_res["childtype"] = str(poi_data["childtype"])
-                    each_res["id"] = str(poi_data["id"])
-                    item_location = str(poi_data["location"])
-                    each_res["location"] = item_location
-                    wgs84_location = self.__local_converter.auto_convert(item_location, 'gaode', 'wgs84')
-                    each_res["lon"] = wgs84_location[0]
-                    each_res["lat"] = wgs84_location[1]
+                    item_location, wgs_lon, wgs_lat = self.__safe_location(poi_data.get("location"), "gaode")
+                    each_res = {
+                        "number": num,
+                        "code": str(page_num)+'-'+str(poi_num),
+                        "address": self.__safe_text(poi_data, "address"),
+                        "name": self.__safe_text(poi_data, "name"),
+                        "pname": self.__safe_text(poi_data, "pname"),
+                        "pcode": self.__safe_text(poi_data, "pcode"),
+                        "city": self.__safe_text(poi_data, "cityname"),
+                        "citycode": self.__safe_text(poi_data, "citycode"),
+                        "adname": self.__safe_text(poi_data, "adname"),
+                        "adcode": self.__safe_text(poi_data, "adcode"),
+                        "type": self.__safe_text(poi_data, "type"),
+                        "typecode": self.__safe_text(poi_data, "typecode"),
+                        "parent": self.__safe_text(poi_data, "parent"),
+                        "childtype": self.__safe_text(poi_data, "childtype"),
+                        "id": self.__safe_text(poi_data, "id"),
+                        "location": item_location,
+                        "lon": wgs_lon,
+                        "lat": wgs_lat,
+                    }
                     res_list.append(each_res)
                     num += 1
             print(f"Info:get_peripheral_search_res -> length of res_list: {len(res_list)}")
@@ -516,6 +541,8 @@ class BaiduMap:
     def __build_place_query(self, keywords:str|None, types:str|None):
         keyword_text = (keywords or "").strip()
         type_text = (types or "").strip()
+        if keyword_text and type_text:
+            return f"{keyword_text} {type_text}"
         if keyword_text:
             return keyword_text
         if type_text:
